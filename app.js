@@ -1,0 +1,401 @@
+/* وكيل — العميل */
+(function(){
+  "use strict";
+  var API = "https://goymhobiztqmzudzmcsh.supabase.co/functions/v1/agent-api";
+
+  var $ = function(s){ return document.querySelector(s); };
+  var thread = $("#thread"), intro = $("#intro"), orderEl = $("#order");
+  var sendBtn = $("#sendBtn"), micBtn = $("#micBtn"), attachBtn = $("#attachBtn");
+  var fileInput = $("#fileInput"), attachInfo = $("#attachInfo"), attachName = $("#attachName");
+  var attachDrop = $("#attachDrop"), recState = $("#recState"), stateEl = $("#state");
+  var file = null;             // {name, text, chars}
+  var busy = false;
+
+  var EXAMPLES = [
+    "سعر الدولار النهاردة في مصر وقارنه بالشهر اللي فات",
+    "أخبار الذكاء الاصطناعي الأسبوع ده",
+    "اعملي خطة فيديو ٣٠ ثانية عن التوفير",
+    "احسبلي ١٧٪ ضريبة على ٢٤٥٠ جنيه + ٥٪ مصاريف",
+    "لخصلي الملف اللي هبعته في ٥ نقط"
+  ];
+
+  /* ---------- utils ---------- */
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function setState(t, live){ stateEl.textContent = t; if(live) stateEl.style.color = "var(--accent)"; else stateEl.style.color = ""; }
+  function scrollDown(){ requestAnimationFrame(function(){ window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }); }); }
+
+  function api(body){
+    return fetch(API, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function(r){
+      return r.text().then(function(t){
+        var j = null;
+        try { j = JSON.parse(t); } catch(e) {}
+        if(!r.ok || !j) throw new Error((j && j.error) || ("الخدمة ردت بـ " + r.status));
+        if(j.error) throw new Error(j.error);
+        return j;
+      });
+    });
+  }
+
+  /* ---------- markdown-lite ---------- */
+  function md(src){
+    var s = esc(src || "");
+    var blocks = [];
+    s = s.replace(/```([\s\S]*?)```/g, function(_, code){
+      blocks.push('<div class="out">' + code.replace(/^\n+|\n+$/g,"") + "</div>");
+      return "\u0000B" + (blocks.length-1) + "\u0000";
+    });
+    s = s.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    var lines = s.split(/\n/), out = [], list = null;
+    function closeList(){ if(list){ out.push("</"+list+">"); list = null; } }
+    for(var i=0;i<lines.length;i++){
+      var line = lines[i].trim();
+      if(!line){ closeList(); continue; }
+      var h = line.match(/^#{2,4}\s+(.*)$/);
+      if(h){ closeList(); out.push("<h3>"+h[1]+"</h3>"); continue; }
+      var ul = line.match(/^[-*•]\s+(.*)$/);
+      var ol = line.match(/^\d+[.)]\s+(.*)$/);
+      if(ul){ if(list!=="ul"){ closeList(); out.push("<ul>"); list="ul"; } out.push("<li>"+ul[1]+"</li>"); continue; }
+      if(ol){ if(list!=="ol"){ closeList(); out.push("<ol>"); list="ol"; } out.push("<li>"+ol[1]+"</li>"); continue; }
+      closeList(); out.push("<p>"+line+"</p>");
+    }
+    closeList();
+    var html = out.join("");
+    html = html.replace(/\u0000B(\d+)\u0000/g, function(_, n){ return blocks[+n]; });
+    return html;
+  }
+
+  /* ---------- code tool (client) ---------- */
+  function runJs(code){
+    return new Promise(function(resolve){
+      var body = "self.onmessage=function(){" +
+        "var out=[];var log=function(){var a=[].slice.call(arguments).map(function(x){try{return (typeof x==='object')?JSON.stringify(x):String(x)}catch(e){return String(x)}});out.push(a.join(' '))};" +
+        "console.log=log;console.info=log;console.warn=log;" +
+        "try{var r=(function(){" + code + "})();" +
+        "self.postMessage({ok:true,out:out.join('\\n'),value:(r===undefined?'':(typeof r==='object'?JSON.stringify(r,null,0):String(r)))})}" +
+        "catch(err){self.postMessage({ok:false,err:String((err&&err.message)||err)})}};";
+      var url = URL.createObjectURL(new Blob([body], { type: "text/javascript" }));
+      var w;
+      try { w = new Worker(url); } catch(e){ resolve({ ok:false, err:"المتصفح مش سامح بتشغيل الكود" }); return; }
+      var timer = setTimeout(function(){ try{w.terminate()}catch(e){} resolve({ ok:false, err:"الكود خد أكتر من ٦ ثواني" }); }, 6000);
+      w.onmessage = function(e){ clearTimeout(timer); try{w.terminate()}catch(_){} resolve(e.data); };
+      w.onerror = function(e){ clearTimeout(timer); try{w.terminate()}catch(_){} resolve({ ok:false, err:String((e && e.message) || "خطأ في الكود") }); };
+      w.postMessage("go");
+    });
+  }
+
+  /* ---------- pdf / file ---------- */
+  function loadPdf(){
+    if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise(function(res, rej){
+      var s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js";
+      s.onload = function(){
+        try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"; } catch(e){}
+        res(window.pdfjsLib);
+      };
+      s.onerror = function(){ rej(new Error("مش قادر أحمّل قارئ PDF")); };
+      document.head.appendChild(s);
+    });
+  }
+
+  function readPdf(f){
+    return loadPdf().then(function(pdfjs){
+      return f.arrayBuffer().then(function(buf){
+        return pdfjs.getDocument({ data: buf }).promise;
+      }).then(function(doc){
+        var pages = Math.min(doc.numPages, 20), chunks = [], i = 1;
+        function next(){
+          if(i > pages) return chunks;
+          return doc.getPage(i).then(function(p){
+            return p.getTextContent().then(function(tc){
+              chunks.push(tc.items.map(function(it){ return it.str; }).join(" "));
+              i++; return next();
+            });
+          });
+        }
+        return Promise.resolve(next()).then(function(){
+          return { text: chunks.join("\n").replace(/[ \t]+/g," ").replace(/\n{3,}/g,"\n\n").trim(), pages: doc.numPages };
+        });
+      });
+    });
+  }
+
+  function handleFile(f){
+    if(!f) return;
+    setState("بيقرا الملف…", true);
+    var p;
+    if(/\.pdf$/i.test(f.name) || f.type === "application/pdf") p = readPdf(f);
+    else p = f.text().then(function(t){ return { text: t, pages: 0 }; });
+    p.then(function(r){
+      var text = (r.text || "").slice(0, 24000);
+      if(!text.trim()) throw new Error("الملف مفيهوش نص مقروء (يمكن صورة ممسوحة)");
+      file = { name: f.name, text: text, chars: text.length, pages: r.pages || 0 };
+      attachName.textContent = f.name + " · " + text.length.toLocaleString("ar-EG") + " حرف";
+      attachInfo.hidden = false;
+      setState("جاهز");
+    }).catch(function(err){
+      setState("جاهز");
+      addError("مش قادر أقرا الملف: " + err.message);
+    });
+  }
+
+  /* ---------- voice ---------- */
+  var rec = null, chunks = [], recording = false;
+
+  function toggleMic(){
+    if(recording){ if(rec && rec.state !== "inactive") rec.stop(); return; }
+    if(!navigator.mediaDevices || !window.MediaRecorder){ addError("المتصفح ده مش بيسجل صوت"); return; }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+      var mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
+               : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
+      rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      chunks = []; recording = true;
+      micBtn.classList.add("on"); recState.hidden = false; setState("بيسمع…", true);
+      rec.ondataavailable = function(e){ if(e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function(){
+        recording = false; micBtn.classList.remove("on"); recState.hidden = true;
+        stream.getTracks().forEach(function(t){ t.stop(); });
+        var blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        if(blob.size < 1200){ setState("جاهز"); return; }
+        setState("بيفرّغ الكلام…", true);
+        var fr = new FileReader();
+        fr.onload = function(){
+          var b64 = String(fr.result).split(",")[1] || "";
+          api({ action: "transcribe", audio: b64, mime: rec.mimeType || "audio/webm" })
+            .then(function(r){
+              setState("جاهز");
+              if(r.text){ orderEl.value = r.text; autoGrow(); orderEl.focus(); }
+              else addError("مسمعتش كلام واضح، جرّب تاني");
+            })
+            .catch(function(e){ setState("جاهز"); addError("التفريغ فشل: " + e.message); });
+        };
+        fr.readAsDataURL(blob);
+      };
+      rec.start();
+    }).catch(function(){
+      setState("جاهز");
+      addError("محتاج إذن الميكروفون من المتصفح");
+    });
+  }
+
+  function speak(text){
+    try {
+      var u = new SpeechSynthesisUtterance(String(text).replace(/[#*`_>]/g,"").slice(0, 3000));
+      u.lang = "ar-EG"; u.rate = 1;
+      var vs = speechSynthesis.getVoices() || [];
+      var ar = vs.filter(function(v){ return /ar/i.test(v.lang); });
+      if(ar.length) u.voice = ar[0];
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    } catch(e){ addError("الصوت مش متاح على المتصفح ده"); }
+  }
+
+  /* ---------- rendering ---------- */
+  function clearIntro(){ if(intro && intro.parentNode){ intro.parentNode.removeChild(intro); } }
+
+  function addUser(text){
+    clearIntro();
+    var d = document.createElement("div");
+    d.className = "turn";
+    d.innerHTML = '<div class="msg-user">' + esc(text) + "</div>";
+    thread.appendChild(d); scrollDown();
+    return d;
+  }
+
+  function addError(msg){
+    clearIntro();
+    var d = document.createElement("div");
+    d.className = "card err";
+    d.textContent = msg;
+    thread.appendChild(d); scrollDown();
+  }
+
+  function agentTurn(){
+    var d = document.createElement("div");
+    d.className = "turn";
+    d.innerHTML = '<div class="card plan" hidden>' +
+        '<div class="plan-head"><span class="ttl"></span><span class="badge"></span></div>' +
+        '<ol class="steps"></ol></div>' +
+      '<div class="card think"><div class="typing"><i></i><i></i><i></i><span class="lbl">بيفكر…</span></div></div>' +
+      '<div class="card answer-card" hidden><div class="answer"></div><div class="sources"></div>' +
+        '<div class="acts"><button class="act listen">🔊 اسمع</button><button class="act copy">⧉ انسخ</button>' +
+        '<button class="act share">↗ شارك</button></div>' +
+        '<div class="note"></div></div>';
+    thread.appendChild(d); scrollDown();
+    return d;
+  }
+
+  function renderPlan(turn, plan){
+    var box = turn.querySelector(".plan");
+    box.hidden = false;
+    turn.querySelector(".think .lbl").textContent = "بينفّذ الخطوات…";
+    turn.querySelector(".plan-head .ttl").textContent = plan.title || "فهمت الطلب";
+    turn.querySelector(".plan-head .badge").textContent = (plan.steps || []).length
+      ? (plan.steps.length.toLocaleString("ar-EG") + " خطوة") : "على طول";
+    var ol = turn.querySelector(".steps");
+    ol.innerHTML = "";
+    (plan.steps || []).forEach(function(s, i){
+      var li = document.createElement("li");
+      li.className = "step"; li.dataset.state = "wait"; li.dataset.i = i;
+      li.innerHTML = '<span class="dot"></span><span class="label">' + esc(s.label || "") + '</span><span class="meta"></span>';
+      ol.appendChild(li);
+    });
+    scrollDown();
+  }
+
+  function stepEl(turn, i){ return turn.querySelector('.step[data-i="' + i + '"]'); }
+
+  function renderAnswer(turn, res){
+    var think = turn.querySelector(".think"); if(think) think.remove();
+    var card = turn.querySelector(".answer-card");
+    card.hidden = false;
+    card.querySelector(".answer").innerHTML = md(res.answer || "مفيش رد.");
+    var src = card.querySelector(".sources");
+    src.innerHTML = "";
+    (res.sources || []).slice(0, 6).forEach(function(s){
+      var a = document.createElement("a");
+      a.className = "src"; a.href = s.url; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = (s.title || s.url || "").slice(0, 46);
+      src.appendChild(a);
+    });
+    var note = card.querySelector(".note");
+    var bits = [];
+    if(res.confidence) bits.push("الثقة: " + res.confidence);
+    if(res.note) bits.push(res.note);
+    bits.push("وكيل بيفكر بموديل مجاني — راجع الروابط قبل ما تعتمد على أي رقم.");
+    note.textContent = bits.join(" · ");
+
+    card.querySelector(".listen").onclick = function(){ speak(res.answer || ""); };
+    card.querySelector(".copy").onclick = function(){
+      var btn = this;
+      navigator.clipboard.writeText(res.answer || "").then(function(){ btn.textContent = "✓ اتنسخ"; setTimeout(function(){ btn.textContent = "⧉ انسخ"; }, 1600); });
+    };
+    card.querySelector(".share").onclick = function(){
+      var txt = res.answer || "";
+      if(navigator.share) navigator.share({ text: txt }).catch(function(){});
+      else navigator.clipboard.writeText(txt);
+    };
+    scrollDown();
+  }
+
+  /* ---------- the run ---------- */
+  function runOrder(text){
+    if(busy || !text.trim()) return;
+    busy = true; sendBtn.disabled = true; setState("بيفكر…", true);
+    var attached = file;
+    var turn = agentTurn();
+    addUser(text);
+
+    var payload = { action: "plan", order: text };
+    if(attached) payload.file = { name: attached.name, chars: attached.chars, excerpt: attached.text.slice(0, 1800) };
+
+    api(payload).then(function(plan){
+      renderPlan(turn, plan);
+      var steps = plan.steps || [];
+      if(!steps.length){
+        return api({ action: "answer", order: text, steps: [], fileText: attached ? attached.text : "" });
+      }
+      var results = [];
+      return steps.reduce(function(chain, s, i){
+        return chain.then(function(){
+          var el = stepEl(turn, i); if(el) el.dataset.state = "run";
+          setState("بينفّذ: " + (s.label || ""), true);
+          return execStep(s, attached).then(function(r){
+            results.push({ label: s.label || "", tool: s.tool || "", result: r });
+            if(el){
+              el.dataset.state = (r && r.ok === false) ? "fail" : "done";
+              var meta = el.querySelector(".meta");
+              if(meta) meta.textContent = shortMeta(s, r);
+            }
+            scrollDown();
+            return null;
+          });
+        });
+      }, Promise.resolve()).then(function(){
+        setState("بيكتب الرد…", true);
+        return api({
+          action: "answer",
+          order: text,
+          steps: results.map(function(x){ return { label: x.label, tool: x.tool, result: x.result }; }),
+          fileText: attached ? attached.text : ""
+        });
+      });
+    }).then(function(res){
+      renderAnswer(turn, res);
+      setState("جاهز"); busy = false; sendBtn.disabled = false;
+    }).catch(function(err){
+      var think = turn.querySelector(".think"); if(think) think.remove();
+      var card = document.createElement("div");
+      card.className = "card err";
+      card.textContent = "مش عارف أكمّل: " + err.message;
+      turn.appendChild(card);
+      setState("حصلت مشكلة"); busy = false; sendBtn.disabled = false;
+      scrollDown();
+    });
+  }
+
+  function shortMeta(s, r){
+    if(!r) return "";
+    if(r.ok === false) return "فشلت";
+    if(s.tool === "search" && r.results) return r.results.length.toLocaleString("ar-EG") + " نتيجة";
+    if(s.tool === "read_url") return "اتقرأت";
+    if(s.tool === "calc") return r.ok ? "اتحسبت" : "خطأ";
+    if(s.tool === "file") return "من الملف";
+    if(s.tool === "video_plan") return "خطة جاهزة";
+    return "تم";
+  }
+
+  function execStep(s, attached){
+    var tool = s.tool || "none", args = s.args || {};
+    if(tool === "calc"){
+      var code = args.code || args.js || args.expr || "";
+      return runJs(code).then(function(r){
+        return { ok: !!r.ok, output: r.ok ? (r.out ? r.out + (r.value ? "\n" + r.value : "") : r.value) : r.err, code: code };
+      });
+    }
+    if(tool === "file"){
+      if(!attached) return Promise.resolve({ ok: false, error: "مفيش ملف مرفوع" });
+      return Promise.resolve({ ok: true, file: attached.name, chars: attached.chars, question: args.question || args.q || "" });
+    }
+    if(tool === "none") return Promise.resolve({ ok: true });
+    return api({ action: "tool", tool: tool, args: args }).then(function(r){
+      return r.data || r;
+    }).catch(function(e){ return { ok: false, error: e.message }; });
+  }
+
+  /* ---------- composer ---------- */
+  function autoGrow(){ orderEl.style.height = "auto"; orderEl.style.height = Math.min(orderEl.scrollHeight, 120) + "px"; }
+
+  sendBtn.addEventListener("click", function(){
+    var t = orderEl.value.trim();
+    if(!t || busy) return;
+    orderEl.value = ""; autoGrow();
+    runOrder(t);
+  });
+  orderEl.addEventListener("input", autoGrow);
+  orderEl.addEventListener("keydown", function(e){
+    if(e.key === "Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendBtn.click(); }
+  });
+  micBtn.addEventListener("click", toggleMic);
+  attachBtn.addEventListener("click", function(){ fileInput.click(); });
+  fileInput.addEventListener("change", function(){ handleFile(fileInput.files && fileInput.files[0]); fileInput.value = ""; });
+  attachDrop.addEventListener("click", function(){ file = null; attachInfo.hidden = true; });
+  $("#newRun").addEventListener("click", function(){ location.reload(); });
+
+  var chips = $("#chips");
+  EXAMPLES.forEach(function(x){
+    var b = document.createElement("button");
+    b.className = "chip"; b.type = "button"; b.textContent = x;
+    b.onclick = function(){ orderEl.value = x; autoGrow(); orderEl.focus(); };
+    chips.appendChild(b);
+  });
+
+  if(location.hash && location.hash.length > 2){
+    var q = decodeURIComponent(location.hash.slice(1));
+    setTimeout(function(){ runOrder(q); }, 200);
+  }
+})();
