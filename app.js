@@ -287,8 +287,8 @@
     if(busy || !text.trim()) return;
     busy = true; sendBtn.disabled = true; setState("بيفكر…", true);
     var attached = file;
-    var turn = agentTurn();
     addUser(text);
+    var turn = agentTurn();
 
     var payload = { action: "plan", order: text };
     if(attached) payload.file = { name: attached.name, chars: attached.chars, excerpt: attached.text.slice(0, 1800) };
