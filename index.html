@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>وكيل — قول الطلب وهو ينفّذه</title>
+<meta name="description" content="وكيل: اكتب أو قول طلبك بالمصري، وهو يخطط الخطوات وينفّذها — بحث في الإنترنت، قراءة وتلخيص ملفات، تشغيل كود، صوت، وخطة فيديو.">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.2 19 6v5.4c0 4.3-2.9 7.6-7 9.4-4.1-1.8-7-5.1-7-9.4V6z"></path>
+          <path d="M8.8 12.1l2.2 2.2 4.2-4.6"></path>
+        </svg>
+      </span>
+      <span class="brand-text"><strong>وكيل</strong><small id="state">جاهز</small></span>
+    </div>
+    <button id="newRun" class="ghost" title="طلب جديد" aria-label="طلب جديد">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+    </button>
+  </div>
+</header>
+
+<main class="wrap" id="main">
+
+  <section id="intro">
+    <h1>قول الطلب… وهو ينفّذه</h1>
+    <p class="lead">اكتب أو اتكلّم بالمصري. وكيل يفوّت الطلب لخطوات، ينفّذ كل خطوة بأداة، ويرجعلك النتيجة بمصادرها.</p>
+
+    <div class="tools">
+      <div class="tool"><span class="tico">🔎</span><b>بحث في الإنترنت</b><small>نتائج حقيقية بروابطها</small></div>
+      <div class="tool"><span class="tico">📄</span><b>قراءة ملفات وPDF</b><small>تلخيص وإجابة من الملف</small></div>
+      <div class="tool"><span class="tico">🧮</span><b>تشغيل كود</b><small>حسابات وأرقام على الجهاز</small></div>
+      <div class="tool"><span class="tico">🎙️</span><b>صوت وفيديو</b><small>يقرا الرد ويكتب خطة فيديو</small></div>
+    </div>
+
+    <div id="chips" class="chips" aria-label="أمثلة"></div>
+
+    <p class="fine" id="limits">
+      شغّال بموديل مجاني: قوي في البحث والتلخيص وتنفيذ خطوات قصيرة، وأضعف من مساعد كامل في الاستنتاج الطويل.
+      مش بيدخل على حساباتك، ومش بيدفع، ومش بينشر من نفسه.
+    </p>
+  </section>
+
+  <section id="thread" aria-live="polite"></section>
+
+</main>
+
+<footer class="composer" id="composer">
+  <div class="wrap composer-inner">
+    <div id="attachInfo" class="attach" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path></svg>
+      <span id="attachName"></span>
+      <button type="button" id="attachDrop" aria-label="إزالة الملف">×</button>
+    </div>
+    <div class="row">
+      <button type="button" id="attachBtn" class="icon-btn" title="ملف أو PDF" aria-label="ملف أو PDF">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21.4 11.1 12.3 20.2a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.1 9.2a1.8 1.8 0 0 1-2.6-2.6l8.4-8.4"></path></svg>
+      </button>
+      <input type="file" id="fileInput" accept=".pdf,.txt,.md,.csv,text/plain,application/pdf" hidden>
+      <textarea id="order" rows="1" placeholder="اكتب طلبك… مثال: دور على سعر الدولار النهاردة وقارنه بالشهر اللي فات" enterkeyhint="send" aria-label="طلبك"></textarea>
+      <button type="button" id="micBtn" class="icon-btn" title="اتكلّم" aria-label="اتكلّم">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+      </button>
+      <button type="button" id="sendBtn" class="send" aria-label="نفّذ">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4 3 10.5l7 3 3 7z"></path></svg>
+      </button>
+    </div>
+    <div id="recState" class="rec" hidden><span class="pulse"></span> بيتكلّم… دوس تاني لما تخلص</div>
+  </div>
+</footer>
+
+<script src="app.js?v=1"></script>
+</body>
+</html>
