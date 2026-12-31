@@ -75,7 +75,12 @@
         headers: { "content-type": "application/json", "authorization": "Bearer " + tk },
         body: JSON.stringify(body)
       }).then(function(r){
-        if(r.status === 401 && !retried){
+        if((r.status === 401 || r.status === 403) && !retried){
+          if(r.status === 403){
+            setSession(null);
+            showGate("الحساب ده مش صاحب التطبيق — سجّل دخول بحسابك.");
+            return handle(r);
+          }
           return refreshSession(getSession()).then(function(){ return api(body, true); });
         }
         return handle(r);
