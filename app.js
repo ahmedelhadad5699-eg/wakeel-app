@@ -345,92 +345,156 @@
     scrollDown();
   }
 
-  /* ---------- the run ---------- */
-  function runOrder(text){
-    if(busy || !text.trim()) return;
-    busy = true; sendBtn.disabled = true; setState("بيفكر…", true);
-    var attached = file;
-    addUser(text);
-    var turn = agentTurn();
+  /* ---------- the step runner ---------- */
+  var RKEY = "wakeel.run.v1";
+  var current = null;   // { runId, turn, state }
 
-    var payload = { action: "plan", order: text };
-    if(attached) payload.file = { name: attached.name, chars: attached.chars, excerpt: attached.text.slice(0, 1800) };
-
-    api(payload).then(function(plan){
-      renderPlan(turn, plan);
-      var steps = plan.steps || [];
-      if(!steps.length){
-        return api({ action: "answer", order: text, steps: [], fileText: attached ? attached.text : "" });
-      }
-      var results = [];
-      return steps.reduce(function(chain, s, i){
-        return chain.then(function(){
-          var el = stepEl(turn, i); if(el) el.dataset.state = "run";
-          setState("بينفّذ: " + (s.label || ""), true);
-          return execStep(s, attached).then(function(r){
-            results.push({ label: s.label || "", tool: s.tool || "", result: r });
-            if(el){
-              el.dataset.state = (r && r.ok === false) ? "fail" : "done";
-              var meta = el.querySelector(".meta");
-              if(meta) meta.textContent = shortMeta(s, r);
-            }
-            scrollDown();
-            return null;
-          });
-        });
-      }, Promise.resolve()).then(function(){
-        setState("بيكتب الرد…", true);
-        return api({
-          action: "answer",
-          order: text,
-          steps: results.map(function(x){ return { label: x.label, tool: x.tool, result: x.result }; }),
-          fileText: attached ? attached.text : ""
-        });
-      });
-    }).then(function(res){
-      renderAnswer(turn, res);
-      setState("جاهز"); busy = false; sendBtn.disabled = false;
-    }).catch(function(err){
-      var think = turn.querySelector(".think"); if(think) think.remove();
-      var card = document.createElement("div");
-      card.className = "card err";
-      var m = String(err.message || "");
-      if(/مفتاح الموديل/.test(m)) m = "وكيل لسه مش مظبوط على السيرفر (مفتاح الموديل مش متسجّل). جرّب تاني بعد شوية.";
-      else if(/429|مشغول/.test(m)) m = "الموديل المجاني مشغول دلوقتي. استنى لحظة وجرّب تاني.";
-      card.textContent = "مش عارف أكمّل: " + m;
-      turn.appendChild(card);
-      setState("حصلت مشكلة"); busy = false; sendBtn.disabled = false;
-      scrollDown();
+  function renderRun(turn, st) {
+    var box = turn.querySelector(".plan");
+    box.hidden = false;
+    turn.querySelector(".plan-head .ttl").textContent = st.goal.length > 60 ? st.goal.slice(0, 60) + "…" : st.goal;
+    var done = st.steps.filter(function (s) { return s.state === "done" || s.state === "fail"; }).length;
+    turn.querySelector(".plan-head .badge").textContent = done.toLocaleString("ar-EG") + " / " + st.steps.length.toLocaleString("ar-EG");
+    var bar = turn.querySelector(".bar");
+    if (bar) bar.style.width = (st.steps.length ? Math.round(done * 100 / st.steps.length) : 0) + "%";
+    var ol = turn.querySelector(".steps");
+    ol.innerHTML = "";
+    st.steps.forEach(function (s) {
+      var li = document.createElement("li");
+      li.className = "step";
+      li.dataset.state = s.state === "run" ? "run" : s.state === "done" ? "done" : s.state === "fail" ? "fail" : "wait";
+      li.innerHTML = '<span class="dot"></span><span class="label">' + esc(s.n.toLocaleString("ar-EG") + ". " + s.label) +
+        '</span><span class="meta">' + esc(s.note || "") + "</span>";
+      ol.appendChild(li);
     });
+    var st2 = turn.querySelector(".runstate");
+    if (st2) st2.textContent = st.status === "running" ? "بينفّذ…"
+      : st.status === "answering" ? "بيكتب الرد…"
+      : st.status === "waiting" ? ("الموديل المجاني وصل حده دلوقتي — هنكمّل لوحدنا بعد " + Math.max(1, Math.ceil(st.waitingFor || 60)) + " ثانية")
+      : st.status === "paused" ? "متوقف" : "خلص";
+    scrollDown();
   }
 
-  function shortMeta(s, r){
-    if(!r) return "";
-    if(r.ok === false) return "فشلت";
-    if(s.tool === "search" && r.results) return r.results.length.toLocaleString("ar-EG") + " نتيجة";
-    if(s.tool === "read_url") return "اتقرأت";
-    if(s.tool === "calc") return r.ok ? "اتحسبت" : "خطأ";
-    if(s.tool === "file") return "من الملف";
-    if(s.tool === "video_plan") return "خطة جاهزة";
-    return "تم";
+  function newTurnForRun(goal) {
+    var turn = agentTurn();
+    var card = turn.querySelector(".plan");
+    card.innerHTML = '<div class="plan-head"><span class="ttl"></span><span class="badge"></span></div>' +
+      '<div class="progress"><i class="bar"></i></div>' +
+      '<ol class="steps"></ol>' +
+      '<div class="runfoot"><span class="runstate"></span><button class="act pause">إيقاف مؤقت</button></div>';
+    card.querySelector(".pause").onclick = function () {
+      if (!current) return;
+      api({ action: "run.cancel", runId: current.runId }).then(function (r) {
+        if (r.state) { renderRun(current.turn, r.state); current = null; setState("متوقف"); }
+      });
+    };
+    return turn;
   }
 
-  function execStep(s, attached){
-    var tool = s.tool || "none", args = s.args || {};
-    if(tool === "calc"){
-      var code = args.code || args.js || args.expr || "";
-      return runJs(code).then(function(r){
+  function runClientStep(step, fileRef) {
+    if (step.tool === "calc") {
+      var code = (step.args && (step.args.code || step.args.js || step.args.expr)) || "";
+      return runJs(code).then(function (r) {
         return { ok: !!r.ok, output: r.ok ? (r.out ? r.out + (r.value ? "\n" + r.value : "") : r.value) : r.err, code: code };
       });
     }
-    if(tool === "file"){
-      if(!attached) return Promise.resolve({ ok: false, error: "مفيش ملف مرفوع" });
-      return Promise.resolve({ ok: true, file: attached.name, chars: attached.chars, question: args.question || args.q || "" });
+    if (step.tool === "file") {
+      if (!fileRef) return Promise.resolve({ ok: false, error: "مفيش ملف مرفوع" });
+      return Promise.resolve({ ok: true, chars: fileRef.chars, name: fileRef.name });
     }
-    if(tool === "none") return Promise.resolve({ ok: true });
-    return api({ action: "tool", tool: tool, args: args }).then(function(r){
-      return r.data || r;
-    }).catch(function(e){ return { ok: false, error: e.message }; });
+    return Promise.resolve({ ok: true });
+  }
+
+  function waitAndResume(c, st) {
+    var ms = Math.max(3000, (st.retryAt || 0) - Date.now() + 1500);
+    setState("مستني الموديل…", true);
+    return new Promise(function (res) { setTimeout(res, ms); }).then(function () { return advance(); });
+  }
+
+  function advance() {
+    if (!current) return Promise.resolve();
+    var c = current;
+    setState("بينفّذ…", true);
+    return api({ action: "run.step", runId: c.runId }).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      var st = r.state;
+      if (st) renderRun(c.turn, st);
+      if (r.needsClient) {
+        return runClientStep(r.needsClient, c.file).then(function (res) {
+          return api({ action: "run.step", runId: c.runId, clientResult: res });
+        }).then(function (r2) {
+          if (r2.error) throw new Error(r2.error);
+          if (r2.state) renderRun(c.turn, r2.state);
+          return advance();
+        });
+      }
+      if (st.status === "answering") return finish(c);
+      if (st.status === "waiting") return waitAndResume(c, st);
+      if (st.status === "running") return advance();
+      return null;
+    });
+  }
+
+  function finish(c) {
+    setState("بيكتب الرد…", true);
+    return api({ action: "run.answer", runId: c.runId }).then(function (r) {
+      if (r.error) throw new Error(r.error);
+      renderRun(c.turn, r);
+      renderAnswer(c.turn, { answer: r.answer, sources: r.sources, confidence: r.confidence, note: "" });
+      try { localStorage.removeItem(RKEY); } catch (e) {}
+      setState("جاهز"); busy = false; sendBtn.disabled = false;
+      current = null;
+    });
+  }
+
+  function startRun(text) {
+    if (busy || !text.trim()) return;
+    busy = true; sendBtn.disabled = true; setState("بيفكر…", true);
+    var attached = file;
+    addUser(text);
+    var turn = newTurnForRun(text);
+    api({ action: "run.start", order: text, maxSteps: 100, file: attached ? { name: attached.name, chars: attached.chars, excerpt: attached.text.slice(0, 1500) } : null })
+      .then(function (st) {
+        current = { runId: st.runId, turn: turn, file: attached };
+        try { localStorage.setItem(RKEY, JSON.stringify({ runId: st.runId, goal: text })); } catch (e) {}
+        renderRun(turn, st);
+        return advance();
+      })
+      .catch(function (err) { failTurn(turn, err); });
+  }
+
+  function failTurn(turn, err) {
+    var think = turn.querySelector(".think"); if (think) think.remove();
+    var m = String(err.message || err);
+    if (/مفتاح الموديل/.test(m)) m = "وكيل لسه مش مظبوط على السيرفر (مفتاح الموديل مش متسجّل). جرّب تاني بعد شوية.";
+    else if (/429|حد اليوم|مشغول/.test(m)) m = "خلص حد اليوم أو الموديل مشغول. استنى شوية أو كمّل بكرة.";
+    var card = document.createElement("div");
+    card.className = "card err";
+    card.textContent = "مش عارف أكمّل: " + m;
+    turn.appendChild(card);
+    setState("حصلت مشكلة"); busy = false; sendBtn.disabled = false; current = null;
+    try { localStorage.removeItem(RKEY); } catch (e) {}
+    scrollDown();
+  }
+
+  function resumeRun() {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(RKEY) || "null"); } catch (e) {}
+    if (!saved || !saved.runId) return;
+    clearIntro();
+    var turn = newTurnForRun(saved.goal || "رحلة");
+    api({ action: "run.get", runId: saved.runId }).then(function (r) {
+      if (!r.state) { localStorage.removeItem(RKEY); return; }
+      var st = r.state;
+      renderRun(turn, st);
+      current = { runId: saved.runId, turn: turn, file: null };
+      busy = true; sendBtn.disabled = true;
+      if (st.status === "done") { renderAnswer(turn, { answer: st.answer, sources: st.sources, confidence: st.confidence, note: "" }); busy = false; sendBtn.disabled = false; current = null; localStorage.removeItem(RKEY); return; }
+      if (st.status === "paused") { setState("متوقف"); busy = false; sendBtn.disabled = false; return; }
+      if (st.status === "answering") return finish(current);
+      if (st.status === "waiting") return waitAndResume(current, st);
+      return advance();
+    }).catch(function (e) { failTurn(turn, e); });
   }
 
   /* ---------- composer ---------- */
@@ -440,7 +504,7 @@
     var t = orderEl.value.trim();
     if(!t || busy) return;
     orderEl.value = ""; autoGrow();
-    runOrder(t);
+    startRun(t);
   });
   orderEl.addEventListener("input", autoGrow);
   orderEl.addEventListener("keydown", function(e){
@@ -486,10 +550,10 @@
     });
   }
 
-  if(getSession() && fresh(getSession())) hideGate(); else showGate();
+  if(getSession() && fresh(getSession())){ hideGate(); setTimeout(resumeRun, 300); } else showGate();
 
   if(location.hash && location.hash.length > 2){
     var q = decodeURIComponent(location.hash.slice(1));
-    setTimeout(function(){ runOrder(q); }, 200);
+    setTimeout(function(){ startRun(q); }, 200);
   }
 })();
