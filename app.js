@@ -2,6 +2,50 @@
 (function(){
   "use strict";
   var API = "https://goymhobiztqmzudzmcsh.supabase.co/functions/v1/agent-api";
+  var SUPA = "https://goymhobiztqmzudzmcsh.supabase.co";
+  var SUPA_KEY = "sb_publishable_ASdNcCNO3ZP8OmM7vo0sXA_TGs7FnN9";
+  var SKEY = "wakeel.session.v1";
+
+  function getSession(){ try { return JSON.parse(localStorage.getItem(SKEY) || "null"); } catch(e){ return null; } }
+  function setSession(s){ try { if(s) localStorage.setItem(SKEY, JSON.stringify(s)); else localStorage.removeItem(SKEY); } catch(e){} }
+  function fresh(s){ return !!(s && s.access_token && s.expires_at && s.expires_at > Date.now()/1000 + 60); }
+  function showGate(msg){
+    var g = document.getElementById("gate"); if(!g) return;
+    g.hidden = false;
+    if(msg){ var m = document.getElementById("loginMsg"); if(m){ m.hidden = false; m.textContent = msg; } }
+  }
+  function hideGate(){ var g = document.getElementById("gate"); if(g) g.hidden = true; }
+
+  function authFetch(path, body){
+    return fetch(SUPA + path, {
+      method: "POST",
+      headers: { "apikey": SUPA_KEY, "content-type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function(r){ return r.json().then(function(j){ return { ok: r.ok, j: j }; }); });
+  }
+
+  function signIn(email, pass){
+    return authFetch("/auth/v1/token?grant_type=password", { email: email, password: pass }).then(function(res){
+      if(!res.ok || !res.j.access_token) throw new Error("الإيميل أو كلمة السر مش مظبوطين");
+      var s = { access_token: res.j.access_token, refresh_token: res.j.refresh_token, expires_at: (res.j.expires_at || (Date.now()/1000 + (res.j.expires_in||3600))) };
+      setSession(s); return s;
+    });
+  }
+
+  function refreshSession(s){
+    if(!s || !s.refresh_token) return Promise.reject(new Error("مفيش جلسة"));
+    return authFetch("/auth/v1/token?grant_type=refresh_token", { refresh_token: s.refresh_token }).then(function(res){
+      if(!res.ok || !res.j.access_token) throw new Error("الجلسة انتهت");
+      var n = { access_token: res.j.access_token, refresh_token: res.j.refresh_token || s.refresh_token, expires_at: (res.j.expires_at || (Date.now()/1000 + (res.j.expires_in||3600))) };
+      setSession(n); return n;
+    });
+  }
+
+  function token(){
+    var s = getSession();
+    if(fresh(s)) return Promise.resolve(s.access_token);
+    return refreshSession(s).then(function(n){ return n.access_token; });
+  }
 
   var $ = function(s){ return document.querySelector(s); };
   var thread = $("#thread"), intro = $("#intro"), orderEl = $("#order");
@@ -24,18 +68,29 @@
   function setState(t, live){ stateEl.textContent = t; if(live) stateEl.style.color = "var(--accent)"; else stateEl.style.color = ""; }
   function scrollDown(){ requestAnimationFrame(function(){ window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }); }); }
 
-  function api(body){
-    return fetch(API, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body)
-    }).then(function(r){
+  function api(body, retried){
+    return token().then(function(tk){
+      return fetch(API, {
+        method: "POST",
+        headers: { "content-type": "application/json", "authorization": "Bearer " + tk },
+        body: JSON.stringify(body)
+      }).then(function(r){
+        if(r.status === 401 && !retried){
+          return refreshSession(getSession()).then(function(){ return api(body, true); });
+        }
+        return handle(r);
+      });
+    });
+  }
+
+  function handle(r){
+    return new Promise(function(resolve, reject){
       return r.text().then(function(t){
         var j = null;
         try { j = JSON.parse(t); } catch(e) {}
         if(!r.ok || !j) throw new Error((j && j.error) || ("الخدمة ردت بـ " + r.status));
-        if(j.error) throw new Error(j.error);
-        return j;
+        if(j.error) reject(new Error(j.error));
+        else resolve(j);
       });
     });
   }
@@ -73,6 +128,7 @@
   function runJs(code){
     return new Promise(function(resolve){
       var body = "self.onmessage=function(){" +
+        "try{self.fetch=undefined;self.XMLHttpRequest=undefined;self.WebSocket=undefined;self.EventSource=undefined;self.importScripts=undefined;self.indexedDB=undefined;self.caches=undefined;self.navigator=undefined}catch(e){}" +
         "var out=[];var log=function(){var a=[].slice.call(arguments).map(function(x){try{return (typeof x==='object')?JSON.stringify(x):String(x)}catch(e){return String(x)}});out.push(a.join(' '))};" +
         "console.log=log;console.info=log;console.warn=log;" +
         "try{var r=(function(){" + code + "})();" +
@@ -396,6 +452,34 @@
     b.onclick = function(){ orderEl.value = x; autoGrow(); orderEl.focus(); };
     chips.appendChild(b);
   });
+
+  // gate
+  var loginForm = document.getElementById("loginForm");
+  if(loginForm){
+    loginForm.addEventListener("submit", function(e){
+      e.preventDefault();
+      var msg = document.getElementById("loginMsg");
+      var btn = document.getElementById("loginBtn");
+      btn.disabled = true; if(msg) msg.hidden = true;
+      signIn(document.getElementById("email").value.trim(), document.getElementById("password").value)
+        .then(function(){ hideGate(); setState("جاهز"); })
+        .catch(function(err){ if(msg){ msg.hidden = false; msg.textContent = err.message; } })
+        .then(function(){ btn.disabled = false; });
+    });
+  }
+  var forgot = document.getElementById("forgotBtn");
+  if(forgot){
+    forgot.addEventListener("click", function(){
+      var em = document.getElementById("email").value.trim();
+      var msg = document.getElementById("loginMsg");
+      if(!em){ if(msg){ msg.hidden = false; msg.textContent = "اكتب الإيميل الأول."; } return; }
+      authFetch("/auth/v1/recover", { email: em }).then(function(){
+        if(msg){ msg.hidden = false; msg.textContent = "بعتنالك لينك إعادة تعيين على الإيميل."; }
+      }).catch(function(){ if(msg){ msg.hidden = false; msg.textContent = "مش قادر أبعت اللينك دلوقتي."; } });
+    });
+  }
+
+  if(getSession() && fresh(getSession())) hideGate(); else showGate();
 
   if(location.hash && location.hash.length > 2){
     var q = decodeURIComponent(location.hash.slice(1));
