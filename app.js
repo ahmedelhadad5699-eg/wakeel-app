@@ -331,7 +331,10 @@
       var think = turn.querySelector(".think"); if(think) think.remove();
       var card = document.createElement("div");
       card.className = "card err";
-      card.textContent = "مش عارف أكمّل: " + err.message;
+      var m = String(err.message || "");
+      if(/مفتاح الموديل/.test(m)) m = "وكيل لسه مش مظبوط على السيرفر (مفتاح الموديل مش متسجّل). جرّب تاني بعد شوية.";
+      else if(/429|مشغول/.test(m)) m = "الموديل المجاني مشغول دلوقتي. استنى لحظة وجرّب تاني.";
+      card.textContent = "مش عارف أكمّل: " + m;
       turn.appendChild(card);
       setState("حصلت مشكلة"); busy = false; sendBtn.disabled = false;
       scrollDown();
