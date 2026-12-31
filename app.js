@@ -144,6 +144,8 @@
     });
   }
 
+  window.__runJs = runJs; // للاختبار فقط
+
   /* ---------- pdf / file ---------- */
   function loadPdf(){
     if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
