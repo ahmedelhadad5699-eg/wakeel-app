@@ -103,3 +103,16 @@ h1{font-size:24px;line-height:1.3;margin:6px 0 8px;letter-spacing:-.2px}
 .attach button{background:none;border:0;color:var(--muted);font-size:18px;line-height:1;cursor:pointer}
 .rec{display:flex;align-items:center;gap:7px;color:var(--accent);font-size:12px;margin-top:7px}
 .pulse{width:8px;height:8px;border-radius:50%;background:var(--accent);animation:pulse 1s infinite}
+
+/* gate */
+.gate{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center;padding:24px}
+.gate-card{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:24px 20px;text-align:center}
+.gate-card h2{margin:10px 0 4px;font-size:20px}
+.mark.big{width:52px;height:52px;border-radius:16px;margin:0 auto;display:grid;place-items:center}
+.mark.big svg{width:30px;height:30px}
+.gate-card form{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.gate-card input{background:var(--bg);border:1px solid var(--line);border-radius:13px;padding:12px 13px;font-family:inherit;font-size:14.5px;color:var(--ink);outline:none;text-align:right}
+.gate-card input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.gate-card button[type=submit]{background:var(--accent);color:#fff;border:0;border-radius:13px;padding:12px;font-family:inherit;font-size:15px;font-weight:700;cursor:pointer;margin-top:2px}
+@media (prefers-color-scheme:dark){.gate-card button[type=submit]{color:#04211f}}
+.linkbtn{background:none;border:0;color:var(--muted);font-family:inherit;font-size:12px;margin-top:12px;cursor:pointer;text-decoration:underline}
